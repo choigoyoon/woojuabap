@@ -512,6 +512,135 @@ async def full_analysis(
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ========== 똑똑한 판단기 API (핵심!) ==========
+
+@app.get("/judge/recommend/{site_id}", tags=["판단기"])
+async def judge_content_recommendation(
+    site_id: int,
+    db_path: str = Query(..., description="EMPIRE DB 파일 경로"),
+):
+    """
+    🧠 똑똑한 판단기 - 이 블로그에 뭘 쓸지 결정
+
+    DB 분석 + SERP 분석 → "이 글 써라" 추천
+    로컬 LLM에 전달할 형식으로 출력합니다.
+    """
+    try:
+        from blog_analyzer.judge import ContentJudge
+
+        judge = ContentJudge(db_path=db_path)
+        recommendation = await judge.judge(site_id=site_id)
+
+        return {
+            "status": "success",
+            "recommendation": recommendation.to_dict(),
+            "llm_prompt": recommendation.to_llm_prompt(),
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"DB 파일을 찾을 수 없습니다: {str(e)}")
+    except Exception as e:
+        logger.error(f"판단기 실행 실패: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/judge/recommend-all", tags=["판단기"])
+async def judge_all_blogs(
+    db_path: str = Query(..., description="EMPIRE DB 파일 경로"),
+):
+    """
+    🧠 모든 블로그 판단 - 20개 블로그 전체 추천
+
+    각 블로그별로 뭘 쓸지 한 번에 결정합니다.
+    """
+    try:
+        from blog_analyzer.judge import ContentJudge
+
+        judge = ContentJudge(db_path=db_path)
+        recommendations = await judge.judge_all_blogs()
+
+        return {
+            "status": "success",
+            "total_blogs": len(recommendations),
+            "recommendations": [
+                {
+                    "blog": rec.blog_domain,
+                    "keyword": rec.keyword,
+                    "title": rec.title,
+                    "priority_score": rec.priority_score,
+                }
+                for rec in recommendations
+            ],
+            "details": [rec.to_dict() for rec in recommendations],
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"DB 파일을 찾을 수 없습니다: {str(e)}")
+    except Exception as e:
+        logger.error(f"전체 판단 실패: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/judge/db-stats/{site_id}", tags=["판단기"])
+async def get_db_stats(
+    site_id: int,
+    db_path: str = Query(..., description="EMPIRE DB 파일 경로"),
+):
+    """
+    📊 DB 분석 - 블로그 현황 확인
+
+    해당 블로그의 현재 상태를 분석합니다.
+    - 기존 글 수
+    - 사용한 키워드
+    - 빠진 키워드
+    - 콘텐츠 갭
+    """
+    try:
+        from blog_analyzer.judge import DBAnalyzer
+
+        with DBAnalyzer(db_path) as analyzer:
+            data = analyzer.analyze_blog_for_content(site_id)
+
+        return {
+            "status": "success",
+            "analysis": data,
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"DB 파일을 찾을 수 없습니다: {str(e)}")
+    except Exception as e:
+        logger.error(f"DB 분석 실패: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/judge/llm-prompt/{site_id}", tags=["판단기"])
+async def get_llm_prompt(
+    site_id: int,
+    db_path: str = Query(..., description="EMPIRE DB 파일 경로"),
+):
+    """
+    🤖 로컬 LLM용 프롬프트 생성
+
+    판단 결과를 로컬 LLM에 바로 전달할 수 있는
+    프롬프트 형식으로 출력합니다.
+    """
+    try:
+        from blog_analyzer.judge import ContentJudge
+
+        judge = ContentJudge(db_path=db_path)
+        recommendation = await judge.judge(site_id=site_id)
+
+        return {
+            "status": "success",
+            "blog": recommendation.blog_domain,
+            "keyword": recommendation.keyword,
+            "prompt": recommendation.to_llm_prompt(),
+            "image_prompts": recommendation.image_prompts,
+        }
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=f"DB 파일을 찾을 수 없습니다: {str(e)}")
+    except Exception as e:
+        logger.error(f"프롬프트 생성 실패: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
 # 앱 실행 (개발용)
 if __name__ == "__main__":
     import uvicorn

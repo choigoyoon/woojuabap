@@ -116,6 +116,120 @@ def get_writing_guide(keyword: str, blog_domain: str):
         print(f"       → {item['tip']}")
 
 
+# ========== 똑똑한 판단기 ==========
+
+async def judge_blog(db_path: str, site_id: int):
+    """블로그 판단 - 뭘 쓸지 결정"""
+    from blog_analyzer.judge import ContentJudge
+
+    print(f"\n🧠 똑똑한 판단기 실행")
+    print(f"📂 DB: {db_path}")
+    print(f"🆔 블로그 ID: {site_id}")
+    print("-" * 50)
+
+    judge = ContentJudge(db_path=db_path)
+    rec = await judge.judge(site_id=site_id)
+
+    print(f"\n✅ 판단 완료!")
+    print(f"\n📝 블로그: {rec.blog_name} ({rec.blog_domain})")
+    print(f"🎯 주제: {rec.blog_topic}")
+
+    print(f"\n📌 이 글을 쓰세요:")
+    print(f"  제목: {rec.title}")
+    print(f"  키워드: {rec.keyword}")
+    print(f"  유형: {rec.content_type}")
+    print(f"  글자수: {rec.word_count:,}자")
+    print(f"  이미지: {rec.image_count}개")
+
+    print(f"\n📊 우선순위 점수: {rec.priority_score:.1f}/100")
+    print(f"📋 판단 근거: {rec.reason}")
+
+    print(f"\n🔤 필수 포함 키워드:")
+    for kw in rec.must_include_keywords:
+        print(f"  - {kw}")
+
+    print(f"\n📐 글 구조:")
+    for s in rec.structure:
+        print(f"  [{s['tag']}] {s['content']}")
+
+    print(f"\n🖼️ 이미지 프롬프트:")
+    for i, prompt in enumerate(rec.image_prompts, 1):
+        print(f"  {i}. {prompt}")
+
+    # LLM 프롬프트 저장
+    prompt_file = f"llm_prompt_{site_id}.txt"
+    with open(prompt_file, "w", encoding="utf-8") as f:
+        f.write(rec.to_llm_prompt())
+    print(f"\n💾 LLM 프롬프트 저장: {prompt_file}")
+
+
+async def judge_all(db_path: str):
+    """모든 블로그 판단"""
+    from blog_analyzer.judge import ContentJudge
+
+    print(f"\n🧠 전체 블로그 판단 시작")
+    print(f"📂 DB: {db_path}")
+    print("-" * 50)
+
+    judge = ContentJudge(db_path=db_path)
+    recommendations = await judge.judge_all_blogs()
+
+    print(f"\n✅ {len(recommendations)}개 블로그 판단 완료!\n")
+
+    print(f"{'순위':<4} {'점수':<6} {'블로그':<25} {'키워드':<20} {'제목'}")
+    print("-" * 100)
+
+    # 우선순위 순 정렬
+    sorted_recs = sorted(recommendations, key=lambda r: r.priority_score, reverse=True)
+
+    for i, rec in enumerate(sorted_recs, 1):
+        title_short = rec.title[:30] + "..." if len(rec.title) > 30 else rec.title
+        print(f"{i:<4} {rec.priority_score:<6.1f} {rec.blog_domain:<25} {rec.keyword:<20} {title_short}")
+
+    # JSON 저장
+    import json
+    output_file = "judge_results.json"
+    with open(output_file, "w", encoding="utf-8") as f:
+        json.dump([rec.to_dict() for rec in sorted_recs], f, ensure_ascii=False, indent=2)
+    print(f"\n💾 결과 저장: {output_file}")
+
+
+def analyze_db(db_path: str, site_id: int):
+    """DB 분석"""
+    from blog_analyzer.judge import DBAnalyzer
+
+    print(f"\n📊 DB 분석")
+    print(f"📂 DB: {db_path}")
+    print(f"🆔 블로그 ID: {site_id}")
+    print("-" * 50)
+
+    with DBAnalyzer(db_path) as analyzer:
+        data = analyzer.analyze_blog_for_content(site_id)
+
+    blog = data.get('blog', {})
+    stats = data.get('stats', {})
+
+    print(f"\n📝 블로그: {blog.get('name')} ({blog.get('url')})")
+    print(f"🎯 주제: {blog.get('topic')}")
+
+    print(f"\n📈 통계:")
+    print(f"  - 총 글 수: {stats.get('total_posts', 0):,}개")
+    print(f"  - 최근 30일: {stats.get('recent_posts', 0)}개")
+    print(f"  - 마지막 글: {stats.get('last_post_date', 'N/A')}")
+
+    print(f"\n🔤 기존 키워드 (상위 10개):")
+    for kw in data.get('existing_keywords', [])[:10]:
+        print(f"  - {kw}")
+
+    print(f"\n💡 추천 키워드 (우선순위):")
+    for kw in data.get('priority_keywords', [])[:5]:
+        print(f"  - {kw['keyword']} (검색량: {kw['volume']}, 경쟁: {kw['difficulty']})")
+
+    print(f"\n🕳️ 콘텐츠 갭 (다른 블로그에 있는데 내 블로그에 없는 주제):")
+    for gap in data.get('content_gaps', [])[:5]:
+        print(f"  - {' '.join(gap.get('keywords', []))}")
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="블로그 키워드 분석기",
@@ -127,6 +241,11 @@ def main():
   python run_analyzer.py serp "여행 준비물"                   # SERP 분석
   python run_analyzer.py blogs                               # 블로그 목록
   python run_analyzer.py guide "청년 지원금" -b youngstreet.co.kr  # 글쓰기 가이드
+
+🧠 똑똑한 판단기 (EMPIRE DB 연동):
+  python run_analyzer.py judge -d /path/to/empire.db -s 1    # 특정 블로그 판단
+  python run_analyzer.py judge-all -d /path/to/empire.db     # 전체 블로그 판단
+  python run_analyzer.py db-stats -d /path/to/empire.db -s 1 # DB 분석
         """
     )
 
@@ -155,6 +274,22 @@ def main():
     guide_parser.add_argument("keyword", help="키워드")
     guide_parser.add_argument("-b", "--blog", required=True, help="블로그 도메인")
 
+    # ========== 똑똑한 판단기 명령어 ==========
+
+    # 단일 블로그 판단
+    judge_parser = subparsers.add_parser("judge", help="🧠 블로그 판단 - 뭘 쓸지 결정")
+    judge_parser.add_argument("-d", "--db", required=True, help="EMPIRE DB 파일 경로")
+    judge_parser.add_argument("-s", "--site-id", type=int, required=True, help="블로그 site_id")
+
+    # 전체 블로그 판단
+    judge_all_parser = subparsers.add_parser("judge-all", help="🧠 전체 블로그 판단")
+    judge_all_parser.add_argument("-d", "--db", required=True, help="EMPIRE DB 파일 경로")
+
+    # DB 분석
+    db_stats_parser = subparsers.add_parser("db-stats", help="📊 DB 분석")
+    db_stats_parser.add_argument("-d", "--db", required=True, help="EMPIRE DB 파일 경로")
+    db_stats_parser.add_argument("-s", "--site-id", type=int, required=True, help="블로그 site_id")
+
     args = parser.parse_args()
 
     if args.command == "server":
@@ -167,6 +302,13 @@ def main():
         show_blogs()
     elif args.command == "guide":
         get_writing_guide(args.keyword, args.blog)
+    # 똑똑한 판단기
+    elif args.command == "judge":
+        asyncio.run(judge_blog(args.db, args.site_id))
+    elif args.command == "judge-all":
+        asyncio.run(judge_all(args.db))
+    elif args.command == "db-stats":
+        analyze_db(args.db, args.site_id)
     else:
         parser.print_help()
 
