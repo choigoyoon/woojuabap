@@ -1,4 +1,4 @@
-﻿service: crypto-webhook
+service: crypto-webhook
 
 provider:
   name: aws
@@ -10,10 +10,36 @@ provider:
     name: crypto-webhook-deployment-905418204332
 
 functions:
+  # 기존 암호화폐 웹훅
   cryptoWebhook:
     handler: handler.main
     events:
       - schedule: rate(30 minutes)
 
+  # 블로그 키워드 분석기 API
+  blogAnalyzer:
+    handler: blog_analyzer.aws.lambda_handler.lambda_handler
+    memorySize: 512
+    timeout: 60
+    events:
+      - http:
+          path: /analyze
+          method: post
+          cors: true
+      - http:
+          path: /analyze
+          method: get
+          cors: true
+      - http:
+          path: /blogs
+          method: get
+          cors: true
+
 plugins:
   - serverless-python-requirements
+
+custom:
+  pythonRequirements:
+    dockerizePip: non-linux
+    slim: true
+    strip: false
